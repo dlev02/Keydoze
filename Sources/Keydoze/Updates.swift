@@ -18,27 +18,32 @@ final class UpdateController: NSObject {
     }
     @ObservationIgnored private var standard: SPUStandardUpdaterController?
     @ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
+    @ObservationIgnored nonisolated(unsafe) private var windowCloseObserver: NSObjectProtocol?
     @ObservationIgnored private var hiddenWindows: [NSWindow] = []
     @ObservationIgnored private var hideTimer: Timer?
     @ObservationIgnored private var postponedRelaunch: (() -> Void)?
 
     private var updater: SPUUpdater? { standard?.updater }
 
+    deinit {
+        if let windowCloseObserver { NotificationCenter.default.removeObserver(windowCloseObserver) }
+    }
+
     func start(session: SessionModel) {
         guard standard == nil else { return }
-        session.onRunningChanged = { [weak self] running in self?.sessionChanged(running: running) }
-        // A window Sparkle closes while it's hidden must not come back when the session ends.
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
-            guard let window = note.object as? NSWindow else { return }
-            MainActor.assumeIsolated { self?.hiddenWindows.removeAll { $0 === window } }
-        }
-        sessionChanged(running: session.running)
         #if DEBUG
         // Development copies stay off the real feed: see docs/DEVELOPMENT.md.
         guard Self.debugFeed != nil else { return }
         #endif
+        session.onRunningChanged = { [weak self] running in self?.sessionChanged(running: running) }
+        // A window Sparkle closes while it's hidden must not come back when the session ends.
+        windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
+            guard let window = note.object as? NSWindow else { return }
+            MainActor.assumeIsolated { self?.hiddenWindows.removeAll { $0 === window } }
+        }
         let standard = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         self.standard = standard
+        sessionChanged(running: session.running)
         canCheckObservation = standard.updater.observe(\.canCheckForUpdates, options: [.initial, .new]) { [weak self] updater, _ in
             MainActor.assumeIsolated { self?.updaterIsIdle = updater.canCheckForUpdates }
         }

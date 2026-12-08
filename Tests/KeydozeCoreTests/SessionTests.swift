@@ -237,87 +237,71 @@ struct SessionTests {
         expectFilter(.pointer, by: &session, now: 4, suppressed: false)
         #expect(session.deadline == nil)
     }
-}
 
-@Test("Callbacks enforce the absolute release cap when the watchdog stalls")
-func callbackOnlyDeadlineCap() {
-    var session = Session(scope: .both, duration: 1, now: 0)
-    session.tick(now: 3, physicalInputHeld: false)
-    let decision1 = session.filter(.key(code: 0, down: true), now: 4.1)
-    #expect(decision1)
-    #expect(session.phase == .releasing)
-    let decision2 = session.filter(.key(code: 0, down: true), now: 6.01)
-    #expect(!decision2)
-    #expect(session.phase == .finished(.heldInput))
-    #expect(session.heldKeys.isEmpty)
-}
-
-@Test("A first callback long after the deadline fails open immediately")
-func callbackAfterLongDelay() {
-    var session = Session(scope: .both, duration: 1, now: 0)
-    session.tick(now: 3, physicalInputHeld: false)
-    let decision3 = session.filter(.pointer, now: 100)
-    #expect(!decision3)
-    #expect(session.phase == .finished(.timedOut))
-}
-
-@Test("Callbacks recognize both-Shift recovery without watchdog ticks")
-func callbackOnlyRecovery() {
-    var session = Session(scope: .both, duration: 60, now: 0)
-    session.tick(now: 3, physicalInputHeld: false)
-    let decision4 = session.filter(.shift(left: true, down: true), now: 4)
-    #expect(decision4)
-    let decision5 = session.filter(.shift(left: false, down: true), now: 4.1)
-    #expect(decision5)
-    let decision6 = session.filter(.pointer, now: 6.11)
-    #expect(decision6)
-    #expect(session.phase == .releasing)
-    let decision7 = session.filter(.pointer, now: 8.11)
-    #expect(!decision7)
-    #expect(session.phase == .finished(.heldInput))
-}
-
-@Test("A late Stop preserves the deadline and its absolute release cap",
-      arguments: [4.1, 6.0, 100.0], [false, true])
-func lateStopPreservesDeadline(stopAt: Double, keyHeld: Bool) {
-    var session = Session(scope: .both, duration: 1, now: 0)
-    session.tick(now: 3, physicalInputHeld: false)
-    if keyHeld { _ = session.filter(.key(code: 0, down: true), now: 3.5) }
-    session.requestStop(now: stopAt)
-    let reason: EndReason = keyHeld ? .heldInput : .timedOut
-    #expect(session.phase == (stopAt < 6 ? .releasing : .finished(reason)))
-    let suppressed = session.filter(.key(code: 1, down: true), now: max(6.01, stopAt + 0.1))
-    #expect(!suppressed)
-    #expect(session.phase == .finished(reason))
-    #expect(session.heldKeys.isEmpty)
-}
-
-@Test("Power and security transitions are passed through and end protection", arguments: InputScope.allCases)
-func systemTransitionFailsOpen(scope: InputScope) {
-    var session = Session(scope: scope, duration: 60, now: 0)
-    session.tick(now: 3, physicalInputHeld: false)
-    let suppressed = session.filter(.systemTransition, now: 4)
-    #expect(!suppressed)
-    #expect(session.phase == .finished(.interrupted))
-}
-
-@Test("Non-input bookkeeping cannot perpetually prevent preparation")
-func preparationIgnoresBookkeeping() {
-    var session = Session(scope: .both, duration: 60, now: 0)
-    for step in 1...60 {
-        let now = Double(step) / 20
-        let suppressed = session.filter(.other, now: now)
-        #expect(!suppressed)
-        session.tick(now: now, physicalInputHeld: false)
+    @Test("Callbacks enforce the absolute release cap when the watchdog stalls")
+    func callbackOnlyDeadlineCap() {
+        var session = active(duration: 1)
+        expectFilter(.key(code: 0, down: true), by: &session, now: 4.1)
+        #expect(session.phase == .releasing)
+        expectFilter(.key(code: 0, down: true), by: &session, now: 6.01, suppressed: false)
+        #expect(session.phase == .finished(.heldInput))
+        #expect(session.heldKeys.isEmpty)
     }
-    #expect(session.phase == .active)
-    #expect(session.deadline == 63)
-}
 
-@Test("System transitions cancel preparation too")
-func systemTransitionDuringPreparation() {
-    var session = Session(scope: .both, duration: 60, now: 0)
-    let suppressed = session.filter(.systemTransition, now: 1)
-    #expect(!suppressed)
-    #expect(session.phase == .finished(.interrupted))
+    @Test("A first callback long after the deadline fails open immediately")
+    func callbackAfterLongDelay() {
+        var session = active(duration: 1)
+        expectFilter(.pointer, by: &session, now: 100, suppressed: false)
+        #expect(session.phase == .finished(.timedOut))
+    }
+
+    @Test("Callbacks recognize both-Shift recovery without watchdog ticks")
+    func callbackOnlyRecovery() {
+        var session = active()
+        expectFilter(.shift(left: true, down: true), by: &session, now: 4)
+        expectFilter(.shift(left: false, down: true), by: &session, now: 4.1)
+        expectFilter(.pointer, by: &session, now: 6.11)
+        #expect(session.phase == .releasing)
+        expectFilter(.pointer, by: &session, now: 8.11, suppressed: false)
+        #expect(session.phase == .finished(.heldInput))
+    }
+
+    @Test("A late Stop preserves the deadline and its absolute release cap",
+          arguments: [4.1, 6.0, 100.0], [false, true])
+    func lateStopPreservesDeadline(stopAt: Double, keyHeld: Bool) {
+        var session = active(duration: 1)
+        if keyHeld { _ = session.filter(.key(code: 0, down: true), now: 3.5) }
+        session.requestStop(now: stopAt)
+        let reason: EndReason = keyHeld ? .heldInput : .timedOut
+        #expect(session.phase == (stopAt < 6 ? .releasing : .finished(reason)))
+        expectFilter(.key(code: 1, down: true), by: &session, now: max(6.01, stopAt + 0.1), suppressed: false)
+        #expect(session.phase == .finished(reason))
+        #expect(session.heldKeys.isEmpty)
+    }
+
+    @Test("Power and security transitions are passed through and end protection", arguments: InputScope.allCases)
+    func systemTransitionFailsOpen(scope: InputScope) {
+        var session = active(scope: scope)
+        expectFilter(.systemTransition, by: &session, now: 4, suppressed: false)
+        #expect(session.phase == .finished(.interrupted))
+    }
+
+    @Test("Non-input bookkeeping cannot perpetually prevent preparation")
+    func preparationIgnoresBookkeeping() {
+        var session = Session(scope: .both, duration: 60, now: 0)
+        for step in 1...60 {
+            let now = Double(step) / 20
+            expectFilter(.other, by: &session, now: now, suppressed: false)
+            session.tick(now: now, physicalInputHeld: false)
+        }
+        #expect(session.phase == .active)
+        #expect(session.deadline == 63)
+    }
+
+    @Test("System transitions cancel preparation too")
+    func systemTransitionDuringPreparation() {
+        var session = Session(scope: .both, duration: 60, now: 0)
+        expectFilter(.systemTransition, by: &session, now: 1, suppressed: false)
+        #expect(session.phase == .finished(.interrupted))
+    }
 }

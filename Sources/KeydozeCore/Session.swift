@@ -1,5 +1,3 @@
-import Foundation
-
 public enum InputScope: String, CaseIterable, Sendable {
     case both, keyboard, pointing
     public var keyboard: Bool { self != .pointing }
@@ -54,6 +52,15 @@ public struct Session: Sendable {
     public func recoveryProgress(at now: Double) -> Double {
         guard let recoveryBegan else { return 0 }
         return min(1, max(0, (now - recoveryBegan) / 2))
+    }
+    public func needsHeldInputCheck(at now: Double) -> Bool {
+        switch phase {
+        case .arming, .releasing: true
+        case .active:
+            now >= (deadline ?? .infinity) - 0.25 ||
+            (recoveryBegan.map { now >= $0 + 1.75 } ?? false)
+        case .finished: false
+        }
     }
 
     /// Called by the engine's independent watchdog, including when no events arrive.

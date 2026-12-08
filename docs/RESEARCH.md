@@ -2,13 +2,6 @@
 
 Inspected 6 September 2026 on macOS 27.0 (26A5421a), Xcode 27.0 (27A5228h), macOS 27 SDK. Deployment target is macOS 26.0; that is a compatibility target, not a claim of testing on macOS 26.
 
-## Plan
-
-1. Establish public-API filtering, independent recovery and packaged-app permission identity.
-2. Build a compact native SwiftUI interface with AppKit lifecycle integration and explicit permission states.
-3. Exercise deterministic safety logic, bounded live sessions, and visibly labelled simulation states.
-4. Inspect actual native windows, refine accessibility/layout, then document coverage and package for local use.
-
 ## Filtering and recovery
 
 Use a session-level, head-insert, active Quartz event tap. A listen-only tap cannot suppress events. The SDK documents returning `nil` to delete a delivered event and still documents HID-level tap creation as requiring root; the app does not use root, drivers or private APIs.
@@ -42,7 +35,7 @@ A developer has reported a systemwide input hang when Accessibility is revoked d
 
 The composition draws from the quiet chrome and hierarchy in [Arc](https://arc.net/), whitespace and readable typography in [Craft](https://www.craft.do/write), compact utility controls in [Raycast](https://www.raycast.com/), cohesive surfaces in [Liqoria](https://www.liqoria.com/), visual priority in [Wallper](https://www.wallper.app/), and direct action/result feedback in [CleanShot X](https://cleanshot.com/).
 
-The implementation uses one native window, semantic backgrounds/text, a restrained mint accent, locally drawn device feedback, a native segmented selection and duration control, and a single prominent glass action. During cleaning the timer and recovery instruction take priority. Increased contrast/reduced transparency use a solid native action style; reduced motion removes view-state transitions.
+The implementation uses one native window, semantic backgrounds/text, a restrained mint accent, locally drawn device feedback, scope choice cards, a capsule duration selector, and a single prominent glass action. During cleaning the timer and recovery instruction take priority. Increased contrast/reduced transparency use a solid native action style; reduced motion removes view-state transitions.
 
 - [Apple materials HIG](https://developer.apple.com/design/human-interface-guidelines/materials).
 - [Adopting Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass).
@@ -50,6 +43,4 @@ The implementation uses one native window, semantic backgrounds/text, a restrain
 
 ## Evidence discipline
 
-UI simulation never creates a tap and is labelled on screen. Computer-use actions may use Accessibility or process-targeted injection; they must not be treated as physical keyboard/trackpad validation. The debug receipt view compares aggregate events delivered to the app against events suppressed by the tap, without storing characters or raw events. All such instrumentation is excluded from release builds.
-
-The Stage Manager thumbnail was initially mistaken by capture tooling for the full app window. Opening the app normally before inspection resolved that observation problem. Existing development screen-capture access was verified without requesting a new grant; the utility itself does not request Screen Recording.
+UI simulation never creates a tap and is labelled on screen. Computer-use actions may use Accessibility or process-targeted injection; they must not be treated as physical keyboard/trackpad validation. The debug receipt view compares aggregate events delivered to the app against events suppressed by the tap, without storing characters or raw events. All such instrumentation is excluded from release builds. The utility itself does not request Screen Recording.

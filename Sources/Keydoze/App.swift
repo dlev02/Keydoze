@@ -1,5 +1,7 @@
 import SwiftUI
+#if DEBUG
 import ApplicationServices
+#endif
 
 @main
 struct KeydozeApp: App {

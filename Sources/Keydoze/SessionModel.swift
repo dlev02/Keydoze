@@ -5,11 +5,13 @@ import KeydozeCore
 
 @MainActor @Observable
 final class SessionModel {
-    enum Screen: Equatable { case ready, arming, active, releasing, finished(EndReason) }
+    enum Screen: Equatable {
+        case ready, arming, active, releasing, finished(EndReason)
+        var isRunning: Bool { self == .arming || self == .active || self == .releasing }
+    }
     var screen: Screen = .ready {
         didSet {
-            let wasRunning = oldValue == .arming || oldValue == .active || oldValue == .releasing
-            if running != wasRunning { onRunningChanged?(running) }
+            if screen.isRunning != oldValue.isRunning { onRunningChanged?(screen.isRunning) }
         }
     }
     @ObservationIgnored var onRunningChanged: ((Bool) -> Void)?
@@ -27,32 +29,38 @@ final class SessionModel {
     var remaining: Double = 60
     var totalDuration: Double = 60
     var recoveryProgress: Double = 0
-    let isSimulation: Bool
     #if DEBUG
+    let isSimulation: Bool
     var filteredKeyboardEvents = 0
     var filteredPointingEvents = 0
-    #endif
-    @ObservationIgnored private var engine: InputEngine?
-    @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var simulatedSession: Session?
     @ObservationIgnored private var simulatedNow: Double = 0
     @ObservationIgnored private var frozenSimulation = false
-    @ObservationIgnored private var cancelledPreparation = false
-    #if DEBUG
     @ObservationIgnored private var lastArmingEvidence = -1
+    #else
+    var isSimulation: Bool { false }
     #endif
+    @ObservationIgnored private var engine: InputEngine?
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored nonisolated(unsafe) private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    @ObservationIgnored private var cancelledPreparation = false
 
     init(simulation: Bool = false) {
         #if DEBUG
         isSimulation = simulation || ProcessInfo.processInfo.arguments.contains("--simulate")
+        if isSimulation {
+            scope = .both
+            duration = 60
+        } else {
+            scope = InputScope(rawValue: UserDefaults.standard.string(forKey: "inputScope") ?? "") ?? .both
+            let stored = UserDefaults.standard.double(forKey: "duration")
+            duration = [30.0, 60, 120].contains(stored) ? stored : 60
+        }
         #else
-        isSimulation = false
-        #endif
         scope = InputScope(rawValue: UserDefaults.standard.string(forKey: "inputScope") ?? "") ?? .both
         let stored = UserDefaults.standard.double(forKey: "duration")
         duration = [30.0, 60, 120].contains(stored) ? stored : 60
-        if isSimulation { scope = .both; duration = 60 }
+        #endif
         permitted = isSimulation || AXIsProcessTrusted()
         #if DEBUG
         DebugEvidence.record("initialized", details: ["permitted": String(permitted), "simulation": String(isSimulation)])
@@ -69,6 +77,10 @@ final class SessionModel {
             simulateState(ProcessInfo.processInfo.arguments[index + 1])
         }
         #endif
+    }
+
+    deinit {
+        for (center, token) in observers { center.removeObserver(token) }
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name,
@@ -89,7 +101,7 @@ final class SessionModel {
 
     private func stopUITimer() { timer?.invalidate(); timer = nil }
 
-    var running: Bool { screen == .arming || screen == .active || screen == .releasing }
+    var running: Bool { screen.isRunning }
     var scopeDescription: String {
         switch scope {
         case .both: "Keyboard, trackpad & mouse"
@@ -123,6 +135,7 @@ final class SessionModel {
         DebugEvidence.record("start-requested")
         #endif
         guard !running else { return }
+        #if DEBUG
         if isSimulation {
             guard permitted else { showPermission = true; return }
             simulatedNow = 0
@@ -132,6 +145,7 @@ final class SessionModel {
             startUITimer()
             return
         }
+        #endif
         refreshPermission()
         guard permitted else { showPermission = true; return }
         var sessionDuration = duration
@@ -164,11 +178,13 @@ final class SessionModel {
 
     func cancel() {
         cancelledPreparation = screen == .arming
+        #if DEBUG
         if isSimulation {
             simulatedSession?.requestStop(now: simulatedNow)
             if frozenSimulation { reset() }
             return
         }
+        #endif
         engine?.requestStop()
         refreshSession()
     }
@@ -178,7 +194,9 @@ final class SessionModel {
         engine?.interrupt(reason)
         stopUITimer()
         engine = nil
+        #if DEBUG
         simulatedSession = nil
+        #endif
         screen = .finished(reason)
         recoveryProgress = 0
     }
@@ -186,7 +204,9 @@ final class SessionModel {
     func reset() {
         engine?.interrupt(.cancelled); engine = nil
         stopUITimer()
+        #if DEBUG
         simulatedSession = nil; frozenSimulation = false
+        #endif
         screen = .ready; recoveryProgress = 0; cancelledPreparation = false
         refreshPermission()
     }
@@ -196,7 +216,6 @@ final class SessionModel {
         let now: Double
         #if DEBUG
         var observedTapInstalled = false
-        #endif
         if isSimulation {
             guard !frozenSimulation, simulatedSession != nil else { return }
             simulatedNow += 0.05
@@ -207,20 +226,23 @@ final class SessionModel {
             guard let engine else { return }
             engine.uiHeartbeat()
             let snapshot = engine.snapshot()
-            #if DEBUG
             observedTapInstalled = snapshot.tapInstalled
-            #endif
             session = snapshot.session
             now = SessionClock.now
-            #if DEBUG
             filteredKeyboardEvents = snapshot.suppressedKeyboardEvents
             filteredPointingEvents = snapshot.suppressedPointingEvents
             if session.phase == .arming && Int(now) != lastArmingEvidence {
                 lastArmingEvidence = Int(now)
                 DebugEvidence.record("preparing", details: ["keysHeld": String(snapshot.keysHeld), "buttonsHeld": String(snapshot.buttonsHeld)])
             }
-            #endif
         }
+        #else
+        guard let activeEngine = engine else { return }
+        activeEngine.uiHeartbeat()
+        let snapshot = activeEngine.snapshot()
+        session = snapshot.session
+        now = SessionClock.now
+        #endif
         let old = screen
         totalDuration = session.duration
         remaining = session.remaining(at: now)
@@ -234,7 +256,10 @@ final class SessionModel {
             screen = cancelledPreparation && reason == .cancelled ? .ready : .finished(reason)
             cancelledPreparation = false
             stopUITimer()
-            engine = nil; simulatedSession = nil
+            engine = nil
+            #if DEBUG
+            simulatedSession = nil
+            #endif
         }
         if old != screen {
             #if DEBUG

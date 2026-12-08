@@ -18,7 +18,6 @@ enum KeydozeLayout {
     static let width: CGFloat = 440
     static let height: CGFloat = 510
     static let inset: CGFloat = 32
-    static let corner: CGFloat = 14
 }
 
 /// A quiet capsule selection with native button focus and keyboard activation.

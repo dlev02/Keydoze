@@ -47,12 +47,14 @@ struct MainView: View {
             .padding(.top, 24)
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if DEBUG
             if model.isSimulation {
                 Text("Preview · Input stays available")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .padding(.bottom, 12)
                     .accessibilityIdentifier("simulationBanner")
             }
+            #endif
         }
         .frame(width: KeydozeLayout.width, height: KeydozeLayout.height)
         .background(palette.canvas)

@@ -1,6 +1,6 @@
 import AppKit
 import ApplicationServices
-import Carbon
+import Carbon.HIToolbox
 import IOKit.hidsystem
 import Synchronization
 import KeydozeCore
@@ -21,9 +21,9 @@ final class InputEngine: Sendable {
     struct Snapshot: Sendable {
         let session: Session
         let tapInstalled: Bool
+        #if DEBUG
         let keysHeld: Bool
         let buttonsHeld: Bool
-        #if DEBUG
         let suppressedKeyboardEvents: Int
         let suppressedPointingEvents: Int
         #endif
@@ -40,9 +40,9 @@ final class InputEngine: Sendable {
         var uiHeartbeat: Double
         var lastPermissionCheck: Double
         var lastTapHeartbeat: Double
+        #if DEBUG
         var keysHeld = false
         var buttonsHeld = false
-        #if DEBUG
         var suppressedKeyboardEvents = 0
         var suppressedPointingEvents = 0
         #endif
@@ -75,10 +75,11 @@ final class InputEngine: Sendable {
             Snapshot(session: $0.session, tapInstalled: $0.resources != nil, keysHeld: $0.keysHeld, buttonsHeld: $0.buttonsHeld,
                      suppressedKeyboardEvents: $0.suppressedKeyboardEvents, suppressedPointingEvents: $0.suppressedPointingEvents)
             #else
-            Snapshot(session: $0.session, tapInstalled: $0.resources != nil, keysHeld: $0.keysHeld, buttonsHeld: $0.buttonsHeld)
+            Snapshot(session: $0.session, tapInstalled: $0.resources != nil)
             #endif
         }
     }
+    private var isFinished: Bool { state.withLock { $0.session.phase.isFinished } }
     func uiHeartbeat() { state.withLock { $0.uiHeartbeat = SessionClock.now } }
     func requestStop() {
         state.withLock { $0.session.requestStop(now: SessionClock.now) }
@@ -99,7 +100,7 @@ final class InputEngine: Sendable {
     #endif
 
     private func runTap() {
-        guard !snapshot().session.phase.isFinished else { closeIfFinished(); return }
+        guard !isFinished else { closeIfFinished(); return }
         // AX is tested in this packaged process, never inferred from Terminal/Xcode's grants.
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
             interrupt(.permissionDenied); return
@@ -124,7 +125,7 @@ final class InputEngine: Sendable {
         guard installed else { CFMachPortInvalidate(tap); return }
         CFRunLoopAddSource(loop, source, .commonModes)
         // Tap creation enables it. Never re-enable after an interruption or timeout.
-        while !snapshot().session.phase.isFinished {
+        while !isFinished {
             state.withLock { $0.lastTapHeartbeat = SessionClock.now }
             CFRunLoopRunInMode(.defaultMode, 0.05, false)
         }
@@ -159,18 +160,20 @@ final class InputEngine: Sendable {
 
     private func watchdogTick() {
         let now = SessionClock.now
-        let preflight = state.withLock { value -> (Bool, Bool, InputScope) in
+        let preflight = state.withLock { value -> (running: Bool, checkAccess: Bool, checkHeld: Bool) in
             let check = now - value.lastPermissionCheck >= 0.5
             if check { value.lastPermissionCheck = now }
-            return (!value.session.phase.isFinished, check, value.session.scope)
+            return (!value.session.phase.isFinished, check, value.session.needsHeldInputCheck(at: now))
         }
-        guard preflight.0 else { closeIfFinished(); return }
+        guard preflight.running else { closeIfFinished(); return }
         // No keystrokes are collected: this is only a boolean held-input safety check.
-        let held = Self.physicalInputState()
-        let accessOK = !preflight.1 || (AXIsProcessTrusted() && !IsSecureEventInputEnabled())
+        let held = preflight.checkHeld ? Self.physicalInputState() : (keys: false, buttons: false)
+        let accessOK = !preflight.checkAccess || (AXIsProcessTrusted() && !IsSecureEventInputEnabled())
         state.withLock { value in
+            #if DEBUG
             value.keysHeld = held.keys
             value.buttonsHeld = held.buttons
+            #endif
             if !accessOK { value.session.interrupt(.permissionDenied) }
             else if now - value.uiHeartbeat > 2.5 { value.session.interrupt(.uiUnresponsive) }
             else if now - value.lastTapHeartbeat > 1 { value.session.interrupt(.tapDisabled) }
@@ -186,18 +189,18 @@ final class InputEngine: Sendable {
     /// Take ownership under the mutex, then tear down outside it. This also runs from the
     /// watchdog if the event thread/UI stop servicing work. CFMachPort invalidation is idempotent.
     private func closeIfFinished() {
-        let resources = state.withLock { value -> TapResources? in
-            guard value.session.phase.isFinished else { return nil }
+        let (finished, resources) = state.withLock { value -> (Bool, TapResources?) in
+            guard value.session.phase.isFinished else { return (false, nil) }
             let resources = value.resources
             value.resources = nil
-            return resources
+            return (true, resources)
         }
         if let resources {
             CGEvent.tapEnable(tap: resources.tap, enable: false)
             CFMachPortInvalidate(resources.tap)
             CFRunLoopStop(resources.loop)
         }
-        if snapshot().session.phase.isFinished { watchdog.cancel() }
+        if finished { watchdog.cancel() }
     }
 
     private static func physicalInputState() -> (keys: Bool, buttons: Bool) {
